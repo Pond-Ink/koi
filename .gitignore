@@ -1,4 +1,5 @@
 .env
+config/mcp.json
 node_modules/
 coverage/
 *.log

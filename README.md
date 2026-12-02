@@ -72,6 +72,24 @@ POST /v2/groups/{group_openid}/messages
 转发图片的临时 URL 仅缓存于内存（最长 10 分钟），实际展开时直接作为图片输入提交，不下载图片。
 过期、重启或图片 API 请求失败时仍可读取存档文本，并提示图片不可读。旧格式转发存档在升级时修正解析结果。
 
+### MCP 服务器
+
+Koi 支持标准 MCP 工具发现和调用，支持本地 `stdio` 和远程 Streamable HTTP。复制
+[`config/mcp.example.json`](config/mcp.example.json) 为 `config/mcp.json` 并配置；也可通过环境变量
+`MCP_CONFIG_PATH` 指定其他 JSON 文件。没有配置文件时默认关闭，修改配置后需重启 Koi。
+
+每个服务器使用标准 `mcpServers` 配置，`command`、`args`、`env` 配置本地进程，或使用
+`type: "http"`、`url`、`headers` 配置远程服务；这些字符串支持 `${环境变量名}` 引用。
+将密钥放在运行 Koi 的环境变量中，不要提交配置文件。示例服务器默认禁用，启用时删除 `disabled`
+或设为 `false`。`allowedGroups` 是 Koi 扩展字段，必须填写允许调用的群 OpenID；群 OpenID 可从
+服务的群消息处理日志中的 `groupOpenid` 查看。可用 `allowedTools` 限定允许的 MCP 工具名称，省略时允许该服务器提供的所有工具。
+
+仅明确 @ Koi 的群消息可调用 MCP，模型按需要选择工具，一次回复最多调用 5 次。服务器在每次请求时连接，
+请求结束后关闭；连接失败会跳过该服务器。工具结果作为外部数据交给模型整理，非文本内容暂不传递。
+服务器进程及其工具可能具备读写、执行命令或访问网络的能力，模型可能触发这些操作；应只连接信任的服务器，
+使用最低权限账号并设置工具和群白名单。群白名单控制 Koi 的调用入口，无法隔离 MCP 服务器自身共享的数据。
+当前 HTTP 支持配置请求头，不支持交互式 OAuth 授权或旧版 SSE 传输。
+
 长期记忆使用独立流程：
 
 1. OpenAI Responses API 通过严格 JSON Schema，从当前消息中产生

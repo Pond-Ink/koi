@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "example-local": {
+      "disabled": true,
+      "command": "node",
+      "args": ["/absolute/path/to/server.js"],
+      "env": { "SERVICE_API_KEY": "${SERVICE_API_KEY}" },
+      "allowedGroups": ["YOUR_GROUP_OPENID"],
+      "allowedTools": ["example_tool"]
+    },
+    "example-remote": {
+      "disabled": true,
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer ${SERVICE_API_KEY}" },
+      "allowedGroups": ["YOUR_GROUP_OPENID"],
+      "allowedTools": ["example_tool"]
+    }
+  }
+}

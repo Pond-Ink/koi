@@ -1,4 +1,5 @@
 import { CommandError } from "../commands/command-registry.js";
+import { McpSession } from "../mcp/mcp-client.js";
 import { formatMessageForAi, formatMessageForLog } from "../ai/message-context.js";
 import {
   isSupportedGroupMessageEvent,
@@ -56,6 +57,7 @@ export class MessageService {
     memory,
     chatArchive = null,
     longTermMemory = null,
+    mcpServers = {},
     botIdentityResolver,
     aiControl,
     maxReplyChars = 1500,
@@ -68,6 +70,7 @@ export class MessageService {
     this.memory = memory;
     this.chatArchive = chatArchive;
     this.longTermMemory = longTermMemory;
+    this.mcpServers = mcpServers;
     this.botIdentityResolver = botIdentityResolver;
     this.aiControl = aiControl;
     this.maxReplyChars = maxReplyChars;
@@ -214,23 +217,31 @@ export class MessageService {
       };
     }
 
-    return this.aiAgent.respond({
-      message,
-      history: await this.memory.get(message.groupOpenid),
-      longTermMemories: await this.recallLongTermMemory(message),
-      tools: this.registry.toAiTools(),
-      executeTool: (name, args) => this.registry.executeTool(name, args, commandContext),
-      searchHistory: this.chatArchive
-        ? (args) => this.chatArchive.search(message.groupOpenid, args, {
-          excludeMessageId: message.msgId,
-          currentMemberOpenid: message.memberOpenid,
-        })
-        : undefined,
-      readForwarded: this.chatArchive
-        ? (args) => this.chatArchive.readForwarded(message.groupOpenid, args, message.forwardedMessages)
-        : undefined,
-      engagement: route.engagement,
-    });
+    const mcp = route.engagement === "direct" && Object.keys(this.mcpServers).length
+      ? await new McpSession({ servers: this.mcpServers, groupOpenid: message.groupOpenid, logger: this.logger }).connect()
+      : null;
+    try {
+      return await this.aiAgent.respond({
+        message,
+        history: await this.memory.get(message.groupOpenid),
+        longTermMemories: await this.recallLongTermMemory(message),
+        tools: this.registry.toAiTools(),
+        executeTool: (name, args) => this.registry.executeTool(name, args, commandContext),
+        searchHistory: this.chatArchive
+          ? (args) => this.chatArchive.search(message.groupOpenid, args, {
+            excludeMessageId: message.msgId,
+            currentMemberOpenid: message.memberOpenid,
+          })
+          : undefined,
+        readForwarded: this.chatArchive
+          ? (args) => this.chatArchive.readForwarded(message.groupOpenid, args, message.forwardedMessages)
+          : undefined,
+        engagement: route.engagement,
+        mcp,
+      });
+    } finally {
+      if (mcp) await mcp.close();
+    }
   }
 
   async rememberWithoutReply(message, memoryContent, logContent, route) {

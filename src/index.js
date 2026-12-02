@@ -12,6 +12,7 @@ import { OpenAISdkEmbeddings } from "./memory/openai-embeddings.js";
 import { SqliteDatabase } from "./memory/sqlite-database.js";
 import { SqliteChatArchive } from "./memory/sqlite-chat-archive.js";
 import { SqliteLongTermMemoryStore } from "./memory/sqlite-long-term-memory-store.js";
+import { loadMcpConfig } from "./mcp/mcp-client.js";
 import { loadPersona } from "./persona/persona-loader.js";
 import { AccessTokenManager } from "./qq/access-token-manager.js";
 import { GroupBotIdentityResolver } from "./qq/group-bot-identity-resolver.js";
@@ -21,6 +22,7 @@ import { QqGatewayClient } from "./qq/qq-gateway-client.js";
 const config = loadConfig();
 const logger = createLogger({ level: config.logLevel });
 const persona = loadPersona({ personaUrl: config.persona.configPath });
+const mcpServers = loadMcpConfig({ path: process.env.MCP_CONFIG_PATH });
 
 const tokenManager = new AccessTokenManager({
   appId: config.qq.appId,
@@ -69,6 +71,7 @@ const messageService = new MessageService({
   }),
   chatArchive: new SqliteChatArchive({ database, botName: persona.name }),
   longTermMemory,
+  mcpServers,
   botIdentityResolver: new GroupBotIdentityResolver({ qqApi }),
   aiControl: new GroupAiControl({ database }),
   maxReplyChars: config.bot.maxReplyChars,
