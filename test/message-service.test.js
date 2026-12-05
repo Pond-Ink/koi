@@ -190,7 +190,7 @@ test("普通群聊只注入合并转发引用，后续 @ 查询调用工具才�
   assert.deepEqual(expanded[1], {
     type: "input_image", image_url: imageUrl, detail: "auto",
   });
-  assert.deepEqual(requests[2].tools, []);
+  assert.deepEqual(requests[2].tools.map((tool) => tool.name), ["request_web_search"]);
   assert.equal(sent[0].content, "转发总结");
   const found = archive.search("group-1", { keyword: "第一条转发原文" }).messages[0];
   assert.equal(found.forwarded_messages[0].forward_id, forwardId);

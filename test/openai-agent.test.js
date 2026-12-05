@@ -364,6 +364,8 @@ test("历史搜索找到合并转发时，必须再调用展开工具才能读�
   assert.doesNotMatch(JSON.stringify(requests[1].input), /原文：集合安排在周五/);
   assert.match(JSON.stringify(requests[2].input), /原文：集合安排在周五/);
   assert.deepEqual(requests[2].tools, []);
+  assert.doesNotMatch(requests[1].instructions, /request_web_search/);
+  assert.doesNotMatch(requests[2].instructions, /request_web_search|read_forwarded_message/);
   assert.equal(result.route, "ai-forward");
 });
 
@@ -427,6 +429,63 @@ test("模型在同一轮内可继续展开本卡片下一页，并携带已经�
   assert.match(JSON.stringify(requests[2].input), /最后一页原文/);
   assert.match(JSON.stringify(requests[2].input), /first\.png/);
   assert.equal(result.text, "完整总结两页");
+});
+
+test("展开转发后模型可先续页再核实公开事实，独立搜索请求只携带查询词", async () => {
+  const requests = [];
+  const query = "Chrome 官方证书政策生效日期";
+  const source = "https://example.invalid/chrome-policy";
+  const forwardId = "private-forward";
+  const readPage = (offset) => ({ output: [{
+    type: "function_call", name: "read_forwarded_message",
+    arguments: JSON.stringify({ forward_id: forwardId, offset, limit: 1 }),
+  }] });
+  const responses = [
+    readPage(0), readPage(1),
+    { output: [{ type: "function_call", name: "request_web_search", arguments: JSON.stringify({ query }) }] },
+    { status: "completed", output_text: "公告确认了生效日期。",
+      output: [{ type: "web_search_call", status: "completed", page: { url: source } }] },
+  ];
+  const agent = new OpenAIResponsesAgent({ model: "test-model", webSearch: "deepseek", client: { responses: {
+    async create(body) {
+      requests.push(body);
+      return responses.shift();
+    },
+  } } });
+  const result = await agent.respond({
+    message: { username: "小明", text: "帮我核实这份转发里的证书政策" },
+    history: [{ role: "user", content: "群内旧消息" }],
+    readForwarded({ offset }) {
+      return { forward_id: forwardId, next_offset: offset === 0 ? 1 : null,
+        entries: [{ sender: "群成员", text: offset === 0 ? "群内原文" : "Chrome 证书政策有变" }] };
+    },
+  });
+  assert.deepEqual(requests[1].tools.map((tool) => tool.name), ["read_forwarded_message", "request_web_search"]);
+  assert.deepEqual(requests[2].tools.map((tool) => tool.name), ["request_web_search"]);
+  assert.doesNotMatch(requests[2].instructions, /read_forwarded_message/);
+  for (const request of requests.slice(1, 3)) {
+    assert.equal(request.tool_choice, "auto");
+    assert.equal(request.parallel_tool_calls, false);
+    assert.match(request.instructions, /request_web_search/);
+  }
+  assert.deepEqual(requests[3].tools, [{ type: "deepseek_web_search" }]);
+  assert.deepEqual(requests[3].input, [{ role: "user", content: query }]);
+  assert.deepEqual(result, { text: `公告确认了生效日期。\n\n参考来源：\n${source}`, route: "ai-search" });
+});
+
+test("转发回复中作为普通文本返回的调用标记原样可见", async () => {
+  const raw = '<｜｜DSML｜｜ invoke name="request_web_search">';
+  const responses = [
+    { output: [{ type: "function_call", name: "read_forwarded_message",
+      arguments: '{"forward_id":"card","offset":0,"limit":1}' }] },
+    { output_text: raw },
+  ];
+  const agent = new OpenAIResponsesAgent({ model: "test-model", webSearch: "deepseek",
+    client: { responses: { async create() { return responses.shift(); } } } });
+  const result = await agent.respond({ message: { text: "看看转发" }, history: [],
+    readForwarded: () => ({ forward_id: "card", entries: [{ text: "转发正文" }], next_offset: null }),
+  });
+  assert.deepEqual(result, { text: raw, route: "ai-forward" });
 });
 
 test("模型续页时不能重复读取或改用别的群聊记录标识", async () => {
