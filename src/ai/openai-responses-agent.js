@@ -127,10 +127,12 @@ export class OpenAIResponsesAgent {
     webSearch = null,
     persona = DEFAULT_PERSONA,
     client,
+    chatCompletionsClient,
   }) {
     this.model = model;
     this.reasoningEffort = reasoningEffort;
     this.webSearch = webSearch;
+    this.chatCompletionsClient = chatCompletionsClient;
     this.instructions = buildAgentInstructions(persona);
     this.client = client || new OpenAI({
       apiKey,
@@ -141,6 +143,8 @@ export class OpenAIResponsesAgent {
   }
 
   async request(body) {
+    const primary = await this.chatCompletionsClient?.tryComplete(body);
+    if (primary) return primary;
     try {
       return await this.client.responses.create({
         model: this.model,

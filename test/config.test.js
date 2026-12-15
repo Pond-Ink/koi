@@ -63,6 +63,47 @@ test("推理强度可由环境变量覆盖", () => {
   assert.equal(config.ai.reasoningEffort, "high");
 });
 
+test("已有 MadModel 配置可继续使用独立凭据", () => {
+  assert.equal(loadConfig({ env: baseEnv() }).ai.chatCompletions, null);
+  const config = loadConfig({ env: baseEnv({
+    MADMODEL_BASE_URL: "https://bridge.example/proxy/madmodel/v1/",
+    MADMODEL_API_KEY: "bridge-key",
+    MADMODEL_TIMEOUT_MS: "15000",
+  }) });
+  assert.deepEqual(config.ai.chatCompletions, {
+    baseUrl: "https://bridge.example/proxy/madmodel/v1",
+    apiKey: "bridge-key",
+    model: "DeepSeek-V4.1-Flash",
+    profile: "madmodel",
+    timeoutMs: 15_000,
+    cooldownMs: 60_000,
+  });
+  assert.equal(config.ai.apiKey, "api-key");
+  assert.throws(() => loadConfig({ env: baseEnv({ MADMODEL_BASE_URL: "https://bridge.example/v1" }) }), /MADMODEL_API_KEY/);
+});
+
+test("通用 Chat Completions 配置优先并支持选择 MadModel 适配", () => {
+  const env = baseEnv({
+    MADMODEL_BASE_URL: "https://old-bridge.example/v1",
+    MADMODEL_API_KEY: "legacy-token",
+    CHAT_COMPLETIONS_BASE_URL: "http://localhost:8000/v1/",
+    CHAT_COMPLETIONS_MODEL: "generic-model",
+  });
+  assert.deepEqual(loadConfig({ env }).ai.chatCompletions, {
+    baseUrl: "http://localhost:8000/v1",
+    model: "generic-model",
+    apiKey: null,
+    profile: "standard",
+    timeoutMs: 20_000,
+    cooldownMs: 60_000,
+  });
+  const madModelEnv = { ...env, CHAT_COMPLETIONS_PROFILE: "madmodel" };
+  assert.throws(() => loadConfig({ env: madModelEnv }), /CHAT_COMPLETIONS_API_KEY/);
+  const config = loadConfig({ env: { ...madModelEnv, CHAT_COMPLETIONS_API_KEY: "profile-token" } });
+  assert.equal(config.ai.chatCompletions.profile, "madmodel");
+  assert.equal(config.ai.chatCompletions.apiKey, "profile-token");
+});
+
 test("DeepSeek Flash 自动启用联网搜索，其他服务商保持原行为，可显式覆盖", () => {
   const deepseekEnv = baseEnv({
     OPENAI_TEXT_MODEL: "deepseek-v4-flash",

@@ -187,6 +187,21 @@ npm start
 
 QQ 接入仍使用 Node.js 内置 `fetch`、`WebSocket` 和测试运行器；AI 接入使用官方 `openai` SDK，短期历史使用 `@langchain/core`，数据库使用 Node.js 内置 SQLite。
 
+### Chat Completions 主线路与 Responses API 回退
+
+设置 `CHAT_COMPLETIONS_BASE_URL` 和 `CHAT_COMPLETIONS_MODEL` 即可使用支持 `POST /chat/completions` 的后端。
+基础地址包含 `/v1` 等 API 前缀。后端要求 Bearer 鉴权时，填写 `CHAT_COMPLETIONS_API_KEY`。
+默认使用 `standard` 适配，采样参数由服务端取默认值。群聊中的工具调用与图片输入分别依赖所选模型支持函数调用和视觉。
+现有的 `OPENAI_TEXT_*`（或 `OPENAI_*`）配置 Responses API，用于回退和官方联网搜索。
+
+接入 MadModel 时，将基础地址指向转发的 `/proxy/madmodel/v1`，模型填写 `DeepSeek-V4.1-Flash`，
+Token 使用转发网关签发的 Bearer token，并设置 `CHAT_COMPLETIONS_PROFILE=madmodel`。
+该适配处理 MadModel 的推理参数及工具结果续写。原有 `MADMODEL_*` 配置仍可用，通用配置启用时以 `CHAT_COMPLETIONS_*` 为准。
+
+主线路请求默认最多等待 20 秒，可用 `CHAT_COMPLETIONS_TIMEOUT_MS` 调整。请求失败时，本次生成交给备用 API。
+主线路连接失败、超时或服务端报错后，后续请求默认直接走备用 API 60 秒，再由一条群消息试用主线路。
+可用 `CHAT_COMPLETIONS_COOLDOWN_MS` 调整时长。长期记忆抽取和向量生成使用各自的 API 配置。
+
 ## 内置命令
 
 - `/help [命令]`：帮助。

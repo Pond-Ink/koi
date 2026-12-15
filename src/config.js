@@ -72,6 +72,32 @@ function webSearchProvider(value, model, baseUrl) {
   }
 }
 
+function chatCompletionsConfig(env) {
+  const useGeneralConfig = ["BASE_URL", "MODEL", "API_KEY", "PROFILE"]
+    .some((key) => env[`CHAT_COMPLETIONS_${key}`]?.trim());
+  const useMadModelConfig = env.MADMODEL_BASE_URL?.trim() || env.MADMODEL_API_KEY?.trim();
+  if (!useGeneralConfig && !useMadModelConfig) return null;
+
+  const prefix = useGeneralConfig ? "CHAT_COMPLETIONS" : "MADMODEL";
+  const profile = useGeneralConfig ? env.CHAT_COMPLETIONS_PROFILE?.trim() || "standard" : "madmodel";
+  if (!["standard", "madmodel"].includes(profile)) {
+    throw new ConfigurationError("CHAT_COMPLETIONS_PROFILE 必须是 standard 或 madmodel");
+  }
+  const baseUrl = requireValue(env, `${prefix}_BASE_URL`).replace(/\/$/, "");
+  const url = URL.parse(baseUrl);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new ConfigurationError(`${prefix}_BASE_URL 必须是无认证信息、查询参数和片段的 HTTP(S) API 基础地址`);
+  }
+  return Object.freeze({
+    baseUrl,
+    apiKey: profile === "madmodel" ? requireValue(env, `${prefix}_API_KEY`) : env.CHAT_COMPLETIONS_API_KEY?.trim() || null,
+    model: useGeneralConfig ? requireValue(env, "CHAT_COMPLETIONS_MODEL") : env.MADMODEL_MODEL?.trim() || "DeepSeek-V4.1-Flash",
+    profile,
+    timeoutMs: positiveInteger(env[`${prefix}_TIMEOUT_MS`] ?? 20_000, `${prefix}_TIMEOUT_MS`),
+    cooldownMs: positiveInteger(env[`${prefix}_COOLDOWN_MS`] ?? 60_000, `${prefix}_COOLDOWN_MS`),
+  });
+}
+
 export function loadConfig({
   env = process.env,
   configUrl = new URL("../config.json", import.meta.url),
@@ -118,6 +144,7 @@ export function loadConfig({
         "OPENAI_REASONING_EFFORT",
       ),
       webSearch: webSearchProvider(env.OPENAI_WEB_SEARCH ?? fileConfig.ai.webSearch, textModel, textBaseUrl),
+      chatCompletions: chatCompletionsConfig(env),
     }),
     memory: Object.freeze({
       databasePath: env.MEMORY_DATABASE_PATH || fileConfig.memory.databasePath,

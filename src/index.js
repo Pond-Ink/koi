@@ -1,4 +1,5 @@
 import { OpenAIResponsesAgent } from "./ai/openai-responses-agent.js";
+import { ChatCompletionsClient } from "./ai/chat-completions-client.js";
 import { LangChainGroupMemory } from "./app/langchain-group-memory.js";
 import { EventDeduplicator } from "./app/event-deduplicator.js";
 import { GroupAiControl } from "./app/group-ai-control.js";
@@ -40,7 +41,10 @@ const qqApi = new QqApiClient({
 });
 
 const registry = createBuiltinCommandRegistry({ prefix: config.bot.commandPrefix });
-const aiAgent = new OpenAIResponsesAgent({ ...config.ai, persona });
+const chatCompletionsClient = config.ai.chatCompletions
+  ? new ChatCompletionsClient({ ...config.ai.chatCompletions, logger })
+  : null;
+const aiAgent = new OpenAIResponsesAgent({ ...config.ai, persona, chatCompletionsClient });
 const database = new SqliteDatabase({ filename: config.memory.databasePath });
 const embeddings = new OpenAISdkEmbeddings({
   ...config.ai,
@@ -105,6 +109,7 @@ logger.info("启动 QQ 群聊机器人", {
   intents: config.qq.intents,
   model: config.ai.model,
   webSearch: config.ai.webSearch,
+  chatCompletionsModel: config.ai.chatCompletions?.model ?? null,
   persona: persona.name,
   memoryDatabase: database.filename,
 });
