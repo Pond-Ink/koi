@@ -200,18 +200,30 @@ function normalizeReplyTo(referenceIndex, referenceElement, excluded) {
   });
 }
 
+const ALL_MENTION_TAG = /<@all>/i;
+
+function isAllMention(mention) {
+  return (typeof mention?.scope === "string" && mention.scope.trim().toLowerCase() === "all")
+    || (typeof mention?.member_openid === "string" && mention.member_openid.trim().toLowerCase() === "all")
+    || (typeof mention?.id === "string" && mention.id.trim().toLowerCase() === "all");
+}
+
 function normalizeMentions(mentions, botMemberOpenid) {
   if (!Array.isArray(mentions)) return [];
   return mentions.map((mention) => {
-    const memberOpenid = mention?.member_openid === undefined
+    const isAll = isAllMention(mention);
+    const memberOpenid = mention?.member_openid === undefined || mention?.member_openid === null
       ? null
       : String(mention.member_openid);
     return Object.freeze({
       memberOpenid,
-      username: mention?.username || "群成员",
-      isBot: Boolean(mention?.bot),
-      isCurrentBot: mention?.is_you === true
-        || (Boolean(botMemberOpenid) && memberOpenid === String(botMemberOpenid)),
+      username: isAll ? "全体成员" : (mention?.username || "群成员"),
+      isBot: isAll ? false : Boolean(mention?.bot),
+      isCurrentBot: !isAll && (
+        mention?.is_you === true
+        || (Boolean(botMemberOpenid) && memberOpenid === String(botMemberOpenid))
+      ),
+      ...(isAll ? { isAll: true } : {}),
     });
   });
 }
@@ -251,6 +263,8 @@ export function normalizeGroupMessageEvent(
   ];
   const imageUrls = getImageUrls(attachments);
   const mentions = normalizeMentions(message.mentions, botMemberOpenid);
+  const mentionsAll = mentions.some((mention) => mention.isAll)
+    || ALL_MENTION_TAG.test(text);
   const isExplicitBotMention = payload.t === "GROUP_AT_MESSAGE_CREATE"
     || mentions.some((mention) => mention.isCurrentBot);
   return Object.freeze({
@@ -268,6 +282,7 @@ export function normalizeGroupMessageEvent(
     imageUrls,
     forwardedMessages,
     isExplicitBotMention,
+    mentionsAll,
     mentions,
     replyTo,
     dedupKey: JSON.stringify([groupOpenid, String(payload.id || `${message.id}:${msgIndex}`)]),

@@ -37,7 +37,7 @@ POST /v2/groups/{group_openid}/messages
 
 用户回复一条群消息时，事件标准化层会把当前正文与被引用正文拆开。普通消息送给 AI 时使用明确的 `current_message` / `replied_message` 结构，便于理解“这个”“上面”等指代。引用正文只取自 QQ 当前事件，不维护引用消息缓存；引用内容只作为上下文，不会单独触发命令，斜杠命令始终只解析当前正文。
 
-是否“明确 @ 机器人”按事件来源分别判断：`GROUP_AT_MESSAGE_CREATE` 事件本身即表示机器人被 @（其 `mentions` 不要求包含机器人）；`GROUP_MESSAGE_CREATE` 优先使用 `mentions[].is_you`，并以 `mentions[].member_openid` 与 `GET /v2/groups/{group_openid}/bot_state` 返回的机器人群内 `member_openid` 比对作为兼容判断。群内身份按 `group_openid` 缓存。QQ 正文中位于命令前的 `<@...>` 标记会先被跳过，因此 `<@机器人> /ping` 仍按 `/ping` 确定性执行。送入 AI 前，mention 标记会转换为可读文本，并附带每个 mention 是否为当前机器人的结构化标记。
+是否“明确 @ 机器人”按事件来源分别判断：`GROUP_AT_MESSAGE_CREATE` 事件本身即表示机器人被 @（其 `mentions` 不要求包含机器人）；`GROUP_MESSAGE_CREATE` 优先使用 `mentions[].is_you`，并以 `mentions[].member_openid` 与 `GET /v2/groups/{group_openid}/bot_state` 返回的机器人群内 `member_openid` 比对作为兼容判断。`@全体成员`（`mentions[].scope === "all"`、`id`/`member_openid` 为 `"all"` 或正文 `<@all>`）不视为明确 @ 当前机器人。群内身份按 `group_openid` 缓存。QQ 正文中位于命令前的 `<@...>` 标记会先被跳过，因此 `<@机器人> /ping` 仍按 `/ping` 确定性执行。送入 AI 前，mention 标记会转换为可读文本（`<@all>` 转换为 `@全体成员`），并附带每个 mention 是否为当前机器人的结构化标记。
 
 ## 记忆机制
 
@@ -47,6 +47,7 @@ POST /v2/groups/{group_openid}/messages
 短期记忆实现了 LangChain 的 `BaseListChatMessageHistory`：
 
 - 明确 @ 机器人（包括只有 @）会直接触发 AI 回复，并结合最近群聊理解空白消息。
+- 仅 `@全体成员` 且未单独 `@` 机器人的全量群消息不执行斜杠命令、不触发回复，直接静默存档并写入记忆（AI 回避期间照常忽略）；同时包含 `@全体成员` 与单独 `@` 机器人的消息仍正常按明确 `@` 触发回复。
 - 其余 `GROUP_MESSAGE_CREATE` 消息会交给 AI 严格判断：只有内容明显面向机器人、明显希望机器人回复，或明显在与机器人互动时才回复；其余情况必须静默并写入记忆。
 - AI 会收到 `@` 的结构化信息和被回复消息是否来自机器人，作为上述判断依据；提及机器人名字、泛泛谈论 AI 或“可以补充观点”都不足以主动插话。
 - AI 开启时，只有明确 @ 当前机器人的斜杠命令才直接执行；全量事件中未 @ 的斜杠文本按普通旁听消息处理。

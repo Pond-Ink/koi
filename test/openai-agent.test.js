@@ -656,6 +656,64 @@ test("AI 输入明确标注每个 @ 是否指向当前机器人", async () => {
   assert.match(input, /"is_current_bot": true/);
 });
 
+test("AI 输入将 <@all> 格式化为 @全体成员 并区分单独 @ 当前机器人", async () => {
+  const requests = [];
+  const agent = new OpenAIResponsesAgent({
+    model: "test-model",
+    client: {
+      responses: {
+        async create(body) {
+          requests.push(body);
+          return { output: [], output_text: "收到" };
+        },
+      },
+    },
+  });
+
+  await agent.respond({
+    message: {
+      username: "小明",
+      text: "<@all> <@bot-id> 记一下",
+      isExplicitBotMention: true,
+      mentionsAll: true,
+      mentions: [
+        { memberOpenid: null, username: "全体成员", isBot: false, isCurrentBot: false, isAll: true },
+        { memberOpenid: "bot-id", username: "Koi", isBot: true, isCurrentBot: true },
+      ],
+    },
+    history: [],
+    tools: [],
+    executeTool() {},
+  });
+
+  await agent.respond({
+    message: {
+      username: "小明",
+      text: "<@all> 明天开会",
+      isExplicitBotMention: true,
+      mentionsAll: true,
+      mentions: [
+        { memberOpenid: null, username: "全体成员", isBot: false, isCurrentBot: false, isAll: true },
+      ],
+    },
+    history: [],
+    tools: [],
+    executeTool() {},
+  });
+
+  const combined = requests[0].input.at(-1).content;
+  assert.match(combined, /"current_message": "@全体成员 @当前机器人 记一下"/);
+  assert.match(combined, /"explicitly_mentions_current_bot": true/);
+  assert.match(combined, /"mentions_all": true/);
+  assert.match(combined, /"name": "全体成员",\s*"scope": "all",\s*"is_bot": false,\s*"is_current_bot": false/);
+  assert.match(combined, /"name": "Koi",\s*"is_bot": true,\s*"is_current_bot": true/);
+
+  const atWithAll = requests[1].input.at(-1).content;
+  assert.match(atWithAll, /"current_message": "@全体成员 明天开会"/);
+  assert.match(atWithAll, /"explicitly_mentions_current_bot": true/);
+  assert.match(atWithAll, /"mentions_all": true/);
+});
+
 test("AI 输入明确区分当前消息和被引用消息", async () => {
   let requestedBody;
   const agent = new OpenAIResponsesAgent({

@@ -17,7 +17,8 @@ function currentMessageText(message) {
 
 function formatMentions(message) {
   return (message.mentions || []).map((mention) => ({
-    name: mention.username,
+    name: mention.isAll ? "全体成员" : mention.username,
+    ...(mention.isAll ? { scope: "all" } : {}),
     is_bot: mention.isBot,
     is_current_bot: mention.isCurrentBot,
   }));
@@ -26,12 +27,13 @@ function formatMentions(message) {
 function replaceMentionMarkup(text, message) {
   const mentionsByMemberOpenid = new Map(
     (message.mentions || [])
-      .filter((mention) => mention.memberOpenid)
+      .filter((mention) => mention.memberOpenid && !mention.isAll)
       .map((mention) => [mention.memberOpenid, mention]),
   );
   let currentBotMarkerUsed = false;
 
   return text.replace(/<@([^>]+)>/g, (_marker, memberOpenid) => {
+    if (memberOpenid.trim().toLowerCase() === "all") return "@全体成员";
     const mention = mentionsByMemberOpenid.get(memberOpenid);
     if (mention?.isCurrentBot) return "@当前机器人";
     if (mention) return `@${mention.username}`;
@@ -51,7 +53,7 @@ export function formatMessageForLog(message) {
 
 export function formatMessageForAi(message) {
   const currentMessage = replaceMentionMarkup(currentMessageText(message), message);
-  const hasMentionContext = message.isExplicitBotMention || message.mentions?.length;
+  const hasMentionContext = message.isExplicitBotMention || message.mentionsAll || message.mentions?.length;
   const imageCount = message.imageUrls?.length;
   const forwards = (message.forwardedMessages || []).map((card) => ({
     forward_id: card.id,
@@ -68,6 +70,7 @@ export function formatMessageForAi(message) {
     ...(imageCount ? { current_image_count: imageCount } : {}),
     ...(forwards.length ? { forwarded_messages: forwards } : {}),
     explicitly_mentions_current_bot: Boolean(message.isExplicitBotMention),
+    ...(message.mentionsAll ? { mentions_all: true } : {}),
     mentioned_users: formatMentions(message),
     ...(message.replyTo ? {
       replied_message: {

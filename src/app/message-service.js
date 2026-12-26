@@ -42,6 +42,9 @@ function classifyMessage(message, { aiEnabled, commandPrefix }) {
     && !message.forwardedMessages?.length && !message.isExplicitBotMention) {
     return { kind: "archive-only" };
   }
+  if (message.mentionsAll && !message.isExplicitBotMention) {
+    return { kind: "silent-memory", route: "mention-all-silent" };
+  }
   return {
     kind: "ai",
     engagement: message.isExplicitBotMention ? "direct" : "selective",
@@ -168,6 +171,9 @@ export class MessageService {
         route: archived ? "archive-only" : "archive-error",
       });
       return true;
+    }
+    if (route.kind === "silent-memory") {
+      return this.rememberWithoutReply(message, memoryContent, logContent, route.route);
     }
     let result;
     try {

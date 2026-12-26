@@ -335,3 +335,97 @@ test("AT 事件本身表示 @，全量事件则通过 mentions 判断", () => {
     botMemberOpenid: "bot-member-openid",
   }).isExplicitBotMention, true);
 });
+
+test("全量群消息中的 @全体成员 即使携带 is_you 也不视为明确 @ 机器人", () => {
+  for (const mention of [
+    { id: "all", is_you: true, scope: "all" },
+    { member_openid: "bot-member-openid", bot: true, is_you: true, scope: "all" },
+    { member_openid: "all", is_you: true },
+  ]) {
+    const payload = quotePayload();
+    payload.t = "GROUP_MESSAGE_CREATE";
+    payload.d.content = "<@all> 明天开会";
+    payload.d.msg_elements = [];
+    payload.d.message_scene.ext = ["msg_idx=current-idx"];
+    payload.d.mentions = [mention];
+
+    const message = normalizeGroupMessageEvent(payload, {
+      botMemberOpenid: "bot-member-openid",
+    });
+    assert.equal(message.mentionsAll, true);
+    assert.equal(message.isExplicitBotMention, false);
+    assert.deepEqual(message.mentions[0], {
+      memberOpenid: mention.member_openid ?? null,
+      username: "全体成员",
+      isBot: false,
+      isCurrentBot: false,
+      isAll: true,
+    });
+  }
+});
+
+test("全量群消息正文含 <@all> 且 mentions 为空时标记 mentionsAll 且不视为 @ 机器人", () => {
+  const payload = quotePayload();
+  payload.t = "GROUP_MESSAGE_CREATE";
+  payload.d.content = "<@all> 收到请回复";
+  payload.d.msg_elements = [];
+  payload.d.message_scene.ext = ["msg_idx=current-idx"];
+  payload.d.mentions = [];
+
+  const message = normalizeGroupMessageEvent(payload, {
+    botMemberOpenid: "bot-member-openid",
+  });
+  assert.equal(message.mentionsAll, true);
+  assert.equal(message.isExplicitBotMention, false);
+});
+
+test("@全体成员 同时单独 @ 机器人时仍视为明确 @ 机器人", () => {
+  const payload = quotePayload();
+  payload.t = "GROUP_MESSAGE_CREATE";
+  payload.d.content = "<@all> <@bot-member-openid> 记一下";
+  payload.d.msg_elements = [];
+  payload.d.message_scene.ext = ["msg_idx=current-idx"];
+  payload.d.mentions = [
+    { id: "all", scope: "all", is_you: true },
+    { member_openid: "bot-member-openid", username: "Koi", bot: true, is_you: true, scope: "single" },
+  ];
+
+  const message = normalizeGroupMessageEvent(payload, {
+    botMemberOpenid: "bot-member-openid",
+  });
+  assert.equal(message.mentionsAll, true);
+  assert.equal(message.isExplicitBotMention, true);
+  assert.equal(message.mentions[0].isAll, true);
+  assert.equal(message.mentions[0].isCurrentBot, false);
+  assert.equal(message.mentions[1].isAll, undefined);
+  assert.equal(message.mentions[1].isCurrentBot, true);
+});
+
+test("AT 事件包含 <@all> 时仍视为明确 @ 机器人并保留 mentionsAll", () => {
+  const payload = quotePayload();
+  payload.d.content = "<@all> 帮我整理一下";
+  payload.d.msg_elements = [];
+  payload.d.message_scene.ext = ["msg_idx=current-idx"];
+  payload.d.mentions = [{ id: "all", scope: "all", is_you: true }];
+
+  const message = normalizeGroupMessageEvent(payload);
+  assert.equal(message.mentionsAll, true);
+  assert.equal(message.isExplicitBotMention, true);
+});
+
+test("仅引用含 <@all> 的历史消息不会把当前消息标记为 mentionsAll", () => {
+  const payload = quotePayload();
+  payload.t = "GROUP_MESSAGE_CREATE";
+  payload.d.content = "好的";
+  payload.d.mentions = [];
+  payload.d.msg_elements = [
+    { msg_idx: "quoted-idx", content: "<@all> 明天开会", author: { username: "群主" } },
+    { msg_idx: "current-idx", content: "好的" },
+  ];
+
+  const message = normalizeGroupMessageEvent(payload, {
+    botMemberOpenid: "bot-member-openid",
+  });
+  assert.equal(message.mentionsAll, false);
+  assert.equal(message.isExplicitBotMention, false);
+});

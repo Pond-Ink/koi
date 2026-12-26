@@ -712,3 +712,174 @@ test("回避期间本地命令可用，只有显式 /ai on 恢复后才调用 AI
   assert.doesNotMatch(combinedHistory, /重新打开 AI/);
   assert.doesNotMatch(combinedHistory, /小明：\/ping|pong|小明：\/ai on/);
 });
+
+test("全量群消息仅 @全体成员 时静默存档并写入记忆，不回复也不调用 AI 回复或召回", async () => {
+  const logs = [];
+  const memoryCalls = [];
+  const aiCalls = [];
+  const longTermMemory = {
+    async recall() {
+      memoryCalls.push("recall");
+      return [];
+    },
+    async observe(message) {
+      memoryCalls.push(["observe", message.msgId]);
+      return 1;
+    },
+  };
+  const { service, sent, memory, archive } = createService({
+    async respond(input) {
+      aiCalls.push(input);
+      return { text: "记下了。", route: "ai-text" };
+    },
+  }, {
+    longTermMemory,
+    logger: {
+      debug() {},
+      warn() {},
+      error() {},
+      info(message, fields) { logs.push({ message, fields }); },
+    },
+  });
+
+  const mentionAll = payload({ id: "msg-all-only", content: "<@all> 明天上午十点开会，收到请回复" });
+  mentionAll.t = "GROUP_MESSAGE_CREATE";
+  mentionAll.d.mentions = [{ id: "all", scope: "all", is_you: true }];
+  await service.handleGatewayPayload(mentionAll);
+
+  assert.equal(aiCalls.length, 0);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(memoryCalls, [["observe", "msg-all-only"]]);
+  assert.equal(archive.search("group-1", { keyword: "明天上午十点开会" }).messages.length, 1);
+  const [remembered] = await memory.get("group-1");
+  assert.match(remembered.content, /"@全体成员 明天上午十点开会，收到请回复"/);
+  assert.match(remembered.content, /"explicitly_mentions_current_bot": false/);
+  assert.match(remembered.content, /"mentions_all": true/);
+  const handled = logs.find((entry) => entry.message === "群消息处理");
+  assert.deepEqual(handled.fields, {
+    eventType: "GROUP_MESSAGE_CREATE",
+    msgId: "msg-all-only",
+    groupOpenid: "group-1",
+    content: "@全体成员 明天上午十点开会，收到请回复",
+    action: "已静默写入记忆",
+    route: "mention-all-silent",
+    longTermOperations: 1,
+  });
+
+  await service.handleGatewayPayload(payload({ id: "msg-ask-meeting", content: "刚才通知几点开会？" }));
+  assert.equal(aiCalls.length, 1);
+  assert.equal(aiCalls[0].engagement, "direct");
+  assert.match(aiCalls[0].history[0].content, /@全体成员 明天上午十点开会，收到请回复/);
+  assert.equal(sent[0].content, "记下了。");
+});
+
+test("全量群消息仅 @全体成员 带斜杠命令时不执行命令也不回复", async () => {
+  let aiCalls = 0;
+  const { service, sent } = createService({
+    async respond() {
+      aiCalls += 1;
+      return { text: "不应回复", route: "ai-text" };
+    },
+  });
+  const event = payload({ id: "msg-all-ping", content: "<@all> /ping" });
+  event.t = "GROUP_MESSAGE_CREATE";
+  event.d.mentions = [{ id: "all", scope: "all", is_you: true }];
+
+  await service.handleGatewayPayload(event);
+
+  assert.equal(aiCalls, 0);
+  assert.equal(sent.length, 0);
+});
+
+test("AI 回避期间仅 @全体成员 的消息完全忽略", async () => {
+  let aiCalls = 0;
+  let observeCalls = 0;
+  const longTermMemory = {
+    async recall() { return []; },
+    async observe() { observeCalls += 1; return 0; },
+  };
+  const { service, sent, memory, archive } = createService({
+    async respond() {
+      aiCalls += 1;
+      return { text: "不应出现", route: "ai-text" };
+    },
+  }, { longTermMemory });
+
+  await service.handleGatewayPayload(payload({ id: "avoid-all-off", content: "/ai off" }));
+  const event = payload({ id: "avoid-all-msg", content: "<@all> 回避期间的通知" });
+  event.t = "GROUP_MESSAGE_CREATE";
+  event.d.mentions = [{ id: "all", scope: "all", is_you: true }];
+  await service.handleGatewayPayload(event);
+
+  assert.equal(sent.length, 1);
+  assert.equal(aiCalls, 0);
+  assert.equal(observeCalls, 0);
+  assert.deepEqual(await memory.get("group-1"), []);
+  assert.equal(archive.search("group-1", { keyword: "回避期间的通知" }).messages.length, 0);
+});
+
+test("全量群消息仅 @全体成员 且正文为空时仅存档不回复不写短期记忆", async () => {
+  let aiCalls = 0;
+  const { service, sent, memory, archive } = createService({
+    async respond() {
+      aiCalls += 1;
+      return { text: "不应回复", route: "ai-text" };
+    },
+  });
+  const event = payload({ id: "msg-all-empty", content: "" });
+  event.t = "GROUP_MESSAGE_CREATE";
+  event.d.mentions = [{ id: "all", scope: "all", is_you: true }];
+
+  await service.handleGatewayPayload(event);
+
+  assert.equal(aiCalls, 0);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await memory.get("group-1"), []);
+  assert.equal(archive.search("group-1").messages.length, 1);
+});
+
+test("@全体成员 同时单独 @ 机器人时仍正常回复或执行斜杠命令", async () => {
+  const engagements = [];
+  const { service, sent } = createService({
+    async respond({ engagement }) {
+      engagements.push(engagement);
+      return { text: "收到。", route: "ai-text" };
+    },
+  });
+
+  const chat = payload({ id: "msg-all-and-bot", content: "<@all> <@bot-member-openid> 记一下" });
+  chat.t = "GROUP_MESSAGE_CREATE";
+  chat.d.mentions = [
+    { id: "all", scope: "all", is_you: true },
+    { member_openid: "bot-member-openid", username: "Koi", bot: true, is_you: true, scope: "single" },
+  ];
+  await service.handleGatewayPayload(chat);
+
+  const slash = payload({ id: "msg-all-and-bot-ping", content: "<@all> <@bot-member-openid> /ping" });
+  slash.t = "GROUP_MESSAGE_CREATE";
+  slash.d.mentions = [
+    { id: "all", scope: "all", is_you: true },
+    { member_openid: "bot-member-openid", username: "Koi", bot: true, is_you: true, scope: "single" },
+  ];
+  await service.handleGatewayPayload(slash);
+
+  assert.deepEqual(engagements, ["direct"]);
+  assert.deepEqual(sent.map((item) => item.content), ["收到。", "pong"]);
+});
+
+test("AT 事件包含 <@all> 时仍按明确 @ 机器人进入必答路径", async () => {
+  let engagement;
+  const event = payload({ id: "msg-at-with-all", content: "<@all> 帮我整理一下" });
+  event.d.mentions = [{ id: "all", scope: "all", is_you: true }];
+  const { service, sent } = createService({
+    async respond(input) {
+      engagement = input.engagement;
+      return { text: "好的。", route: "ai-text" };
+    },
+  });
+
+  await service.handleGatewayPayload(event);
+
+  assert.equal(engagement, "direct");
+  assert.equal(sent[0].content, "好的。");
+});
