@@ -616,7 +616,7 @@ test("仅 @ 机器人的空消息会提示模型结合上下文回应", async ()
   });
 
   assert.match(requestedBody.input.at(-1).content, /用户仅 @ 机器人/);
-  assert.match(requestedBody.instructions, /必须作出有帮助的回应/);
+  assert.match(requestedBody.instructions, /必须给出自然、简短、贴合群聊语境的回应/);
 });
 
 test("AI 输入明确标注每个 @ 是否指向当前机器人", async () => {

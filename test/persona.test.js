@@ -59,3 +59,13 @@ test("人格配置拒绝空白必填字段", () => {
   persona.name = "   ";
   assert.throws(() => validatePersona(persona), /persona\.name 必须是非空字符串/);
 });
+
+test("默认人格配置通过校验并包含短句群聊与高串商规则", () => {
+  const persona = loadPersona();
+  const instructions = buildAgentInstructions(persona);
+
+  assert.equal(persona.name, "Koi");
+  assert.match(instructions, /1 到 2 句短话/);
+  assert.match(instructions, /反串、钓鱼/);
+  assert.match(instructions, /QQ 群即时聊天/);
+});
