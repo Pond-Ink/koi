@@ -114,13 +114,21 @@ test("MadModel 接收图片和工具，MCP 执行后转发断开时用官方整�
 test("Chat Completions 模型可以决定联网，实际搜索请求只走官方 API", async () => {
   const query = "产品官方发布公告";
   const source = "https://example.invalid/release";
+  const bridgeCalls = [];
   const chatCompletionsClient = new ChatCompletionsClient(bridgeConfig({
     async fetchImpl(_url, { body }) {
-      assert.equal(JSON.parse(body).tools[0].function.name, "request_web_search");
-      return Response.json({ choices: [{ message: { tool_calls: [{
-        id: "call_search", type: "function",
-        function: { name: "request_web_search", arguments: JSON.stringify({ query }) },
-      }] } }] });
+      const payload = JSON.parse(body);
+      bridgeCalls.push(payload);
+      if (bridgeCalls.length === 1) {
+        assert.equal(payload.tools[0].function.name, "request_web_search");
+        return Response.json({ choices: [{ message: { tool_calls: [{
+          id: "call_search", type: "function",
+          function: { name: "request_web_search", arguments: JSON.stringify({ query }) },
+        }] } }] });
+      }
+      assert.equal(payload.tools, undefined);
+      assert.match(payload.messages.at(-1).content, /联网核实结果/);
+      return completion("刚查了，已经发布了。");
     },
   }));
   const agent = new OpenAIResponsesAgent({
@@ -135,7 +143,8 @@ test("Chat Completions 模型可以决定联网，实际搜索请求只走官方
     } } },
   });
   const result = await agent.respond({ message, history: [] });
-  assert.deepEqual(result, { route: "ai-search", text: `已发布\n\n参考来源：\n${source}` });
+  assert.equal(bridgeCalls.length, 2);
+  assert.deepEqual(result, { route: "ai-search", text: `刚查了，已经发布了。\n\n参考来源：\n${source}` });
 });
 
 test("标准 Chat Completions 后端可用独立模型和无鉴权地址，不收到 MadModel 扩展", async () => {

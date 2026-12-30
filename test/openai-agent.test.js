@@ -57,20 +57,23 @@ test("模型主动选择联网，DeepSeek 独立搜索请求只接收公开查�
               arguments: JSON.stringify({ query }),
             }] };
           }
-          return {
-            status: "completed",
-            output: [
-              { type: "web_search_call", status: "completed", action: { type: "search" } },
-              { type: "message", content: [{
-                type: "output_text",
-                text: "2026 年 2 月 5 日发布。",
-                annotations: [
-                  { type: "url_citation", url: source },
-                  { type: "url_citation", url: source },
-                ],
-              }] },
-            ],
-          };
+          if (requests.length === 2) {
+            return {
+              status: "completed",
+              output: [
+                { type: "web_search_call", status: "completed", action: { type: "search" } },
+                { type: "message", content: [{
+                  type: "output_text",
+                  text: "2026 年 2 月 5 日发布。",
+                  annotations: [
+                    { type: "url_citation", url: source },
+                    { type: "url_citation", url: source },
+                  ],
+                }] },
+              ],
+            };
+          }
+          return { output_text: "2月5号发的，官网公告写了。" };
         },
       },
     },
@@ -84,16 +87,22 @@ test("模型主动选择联网，DeepSeek 独立搜索请求只接收公开查�
     executeTool() { assert.fail("联网查询不执行本地命令"); },
   });
 
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(requests[0].tools[0].name, "request_web_search");
   assert.deepEqual(requests[0].tools.slice(1), localTools);
   assert.match(requests[0].instructions, /即使用户未明确说要联网/);
+  assert.match(requests[0].instructions, /踩坑|如何评价/);
   assert.deepEqual(requests[0].reasoning, { effort: "none" });
   assert.deepEqual(requests[1].tools, [{ type: "deepseek_web_search" }]);
   assert.deepEqual(requests[1].input, [{ role: "user", content: query }]);
+  assert.doesNotMatch(JSON.stringify(requests[1].input), /私人群聊记录/);
   assert.deepEqual(requests[1].reasoning, { effort: "high" });
   assert.equal(requests[1].store, false);
-  assert.deepEqual(result, { text: `2026 年 2 月 5 日发布。\n\n参考来源：\n${source}`, route: "ai-search" });
+  assert.deepEqual(requests[2].tools, []);
+  assert.equal(requests[2].tool_choice, "none");
+  assert.match(requests[2].instructions, /联网核实返回的结果/);
+  assert.match(requests[2].input.at(-1).content, /2026 年 2 月 5 日发布/);
+  assert.deepEqual(result, { text: `2月5号发的，官网公告写了。\n\n参考来源：\n${source}`, route: "ai-search" });
 });
 
 test("普通问题和静默决定不发起第二次联网请求", async () => {
@@ -185,13 +194,18 @@ test("旁听或关闭联网时，即使模型返回搜索工具调用也不会�
 test("深度搜索使用实际打开的网页作为来源，并拒绝未完成或未执行搜索的回答", async () => {
   const pageUrl = "https://example.invalid/official";
   let response;
+  let synthesisResponse = { output_text: "刚核实了，官网发了公告。" };
   const agent = new OpenAIResponsesAgent({
     model: "deepseek-flash",
     webSearch: "deepseek",
     client: {
       responses: {
         async create(body) {
-          if (body.tools[0].type === "deepseek_web_search") return response;
+          if (body.tools?.[0]?.type === "deepseek_web_search") return response;
+          if (body.tool_choice === "none") {
+            if (synthesisResponse instanceof Error) throw synthesisResponse;
+            return synthesisResponse;
+          }
           return { output: [{
             type: "function_call", name: "request_web_search", arguments: '{"query":"查发布公告"}',
           }] };
@@ -206,8 +220,13 @@ test("深度搜索使用实际打开的网页作为来源，并拒绝未完成�
     output: [{ type: "web_search_call", status: "completed", page: { url: pageUrl } }],
   };
   assert.deepEqual(await agent.respond(request), {
+    text: `刚核实了，官网发了公告。\n\n参考来源：\n${pageUrl}`, route: "ai-search",
+  });
+  synthesisResponse = new Error("synthesis unavailable");
+  assert.deepEqual(await agent.respond(request), {
     text: `官方公告已发布。\n\n参考来源：\n${pageUrl}`, route: "ai-search",
   });
+  synthesisResponse = { output_text: "刚核实了，官网发了公告。" };
   for (const unsuccessful of [
     { status: "completed", output_text: "我已经搜过了。", output: [] },
     { status: "failed", output_text: "部分结果", output: response.output },
@@ -445,6 +464,7 @@ test("展开转发后模型可先续页再核实公开事实，独立搜索请�
     { output: [{ type: "function_call", name: "request_web_search", arguments: JSON.stringify({ query }) }] },
     { status: "completed", output_text: "公告确认了生效日期。",
       output: [{ type: "web_search_call", status: "completed", page: { url: source } }] },
+    { output_text: "官网公告确认过生效日期。" },
   ];
   const agent = new OpenAIResponsesAgent({ model: "test-model", webSearch: "deepseek", client: { responses: {
     async create(body) {
@@ -470,7 +490,9 @@ test("展开转发后模型可先续页再核实公开事实，独立搜索请�
   }
   assert.deepEqual(requests[3].tools, [{ type: "deepseek_web_search" }]);
   assert.deepEqual(requests[3].input, [{ role: "user", content: query }]);
-  assert.deepEqual(result, { text: `公告确认了生效日期。\n\n参考来源：\n${source}`, route: "ai-search" });
+  assert.deepEqual(requests[4].tools, []);
+  assert.equal(requests[4].tool_choice, "none");
+  assert.deepEqual(result, { text: `官网公告确认过生效日期。\n\n参考来源：\n${source}`, route: "ai-search" });
 });
 
 test("转发回复中作为普通文本返回的调用标记原样可见", async () => {
@@ -591,6 +613,7 @@ test("AI 选择性旁听模式只有明确判断后才会回复", async () => {
     engagement: "selective",
   }), { text: null, route: "ai-silent" });
   assert.match(requestedBody.instructions, /不要因为机器人名字被第三方讨论/);
+  assert.match(requestedBody.instructions, /笑嘻了/);
   assert.match(requestedBody.instructions, /KOI_NO_REPLY/);
 });
 
@@ -616,7 +639,9 @@ test("仅 @ 机器人的空消息会提示模型结合上下文回应", async ()
   });
 
   assert.match(requestedBody.input.at(-1).content, /用户仅 @ 机器人/);
+  assert.match(requestedBody.input.at(-1).content, /紧邻前几条/);
   assert.match(requestedBody.instructions, /必须给出自然、简短、贴合群聊语境的回应/);
+  assert.match(requestedBody.instructions, /紧邻前几条/);
 });
 
 test("AI 输入明确标注每个 @ 是否指向当前机器人", async () => {

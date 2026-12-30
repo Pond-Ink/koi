@@ -199,8 +199,12 @@ test("普通群聊只注入合并转发引用，后续 @ 查询调用工具才�
 });
 
 test("回复发送失败仍保留来信，同群排队消息继续处理和存档", async () => {
-  const { service, sent, archive } = createService({
-    async respond() { return { text: "收到", route: "ai-text" }; },
+  const seenHistories = [];
+  const { service, sent, archive, memory } = createService({
+    async respond({ history }) {
+      seenHistories.push(history);
+      return { text: "收到", route: "ai-text" };
+    },
   }, {
     async sendGroupText({ msgId }) {
       if (msgId === "send-failed") throw new Error("模拟投递失败");
@@ -213,6 +217,15 @@ test("回复发送失败仍保留来信，同群排队消息继续处理和存�
   ]);
   assert.deepEqual(outcomes.map((item) => item.status), ["rejected", "fulfilled"]);
   assert.equal(sent.length, 1);
+  assert.match(seenHistories[1][0].content, /第一条/);
+  assert.equal(seenHistories[1].length, 1);
+  const shortTerm = await memory.get("group-1");
+  assert.equal(shortTerm.length, 3);
+  assert.equal(shortTerm[0].role, "user");
+  assert.match(shortTerm[0].content, /第一条/);
+  assert.equal(shortTerm[1].role, "user");
+  assert.match(shortTerm[1].content, /第二条/);
+  assert.deepEqual(shortTerm[2], { role: "assistant", content: "收到" });
   const rows = archive.search("group-1", { order: "oldest" }).messages;
   assert.deepEqual(rows.map(({ role, content }) => ({ role, content })), [
     { role: "user", content: "第一条" },

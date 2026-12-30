@@ -195,7 +195,15 @@ export class MessageService {
       return this.rememberWithoutReply(message, memoryContent, logContent, result.route);
     }
 
-    const replyChunks = await this.sendReply(message, result.text, aiWasEnabled);
+    let replyChunks;
+    try {
+      replyChunks = await this.sendReply(message, result.text, aiWasEnabled);
+    } catch (error) {
+      if (aiWasEnabled && this.aiControl.isEnabled(message.groupOpenid) && route.kind !== "command") {
+        await this.memory.addUserMessage(message.groupOpenid, memoryContent).catch(() => {});
+      }
+      throw error;
+    }
     const aiIsEnabledAfter = this.aiControl.isEnabled(message.groupOpenid);
     if (aiWasEnabled && aiIsEnabledAfter) {
       await this.memory.addTurn(message.groupOpenid, {

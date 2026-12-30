@@ -67,5 +67,7 @@ test("默认人格配置通过校验并包含短句群聊与高串商规则", ()
   assert.equal(persona.name, "Koi");
   assert.match(instructions, /1 到 2 句短话/);
   assert.match(instructions, /反串、钓鱼/);
+  assert.match(instructions, /轻微反串/);
+  assert.match(instructions, /不要用冲、赌气/);
   assert.match(instructions, /QQ 群即时聊天/);
 });

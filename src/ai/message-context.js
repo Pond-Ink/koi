@@ -10,7 +10,7 @@ function currentMessageText(message) {
   if (message.imageUrls?.length || message.replyTo?.imageUrls?.length) return "";
   if (message.forwardedMessages?.length) return "";
   if (message.isExplicitBotMention) {
-    return "[用户仅 @ 机器人，未附带文字；请结合最近群聊上下文自然回应。]";
+    return "[用户仅 @ 机器人，未附带文字；请优先结合紧邻前几条所有群成员的最新发言（不只看当前 @ 者自己更早的话题）理解这次呼叫并自然回应。]";
   }
   return "";
 }
