@@ -1,3 +1,5 @@
+import { formatBeijingTime } from "../infra/time.js";
+
 function summarizeAttachments(attachments = []) {
   return attachments.map((attachment) => ({
     type: attachment.content_type || attachment.type || "unknown",
@@ -108,7 +110,7 @@ export function formatLongTermMemoriesForAi(memories = []) {
       subject: memory.scope === "member" ? memory.sourceAuthorName : "本群",
       kind: memory.kind,
       fact: memory.content,
-      updated_at: new Date(memory.updatedAt).toISOString(),
+      updated_at: formatBeijingTime(memory.updatedAt).iso,
     })),
     null,
     2,

@@ -1,3 +1,5 @@
+import { formatCurrentTimeContext } from "../infra/time.js";
+
 export const CHAT_HISTORY_TOOL = Object.freeze({
   type: "function",
   name: "search_chat_history",
@@ -20,8 +22,7 @@ export const CHAT_HISTORY_TOOL = Object.freeze({
 });
 
 export function groupTimeContext(sentAt = Date.now()) {
-  const time = new Date(sentAt + 8 * 60 * 60 * 1000).toISOString().replace("Z", "+08:00");
-  return `本群当前时间为 ${time}（北京时间）。`;
+  return formatCurrentTimeContext(sentAt);
 }
 
 export const HISTORY_ROUTING = "当用户询问本群以前的讨论、某人说过的内容、原话或指定日期的聊天记录时，优先使用 search_chat_history 查询具体消息。相对日期按北京时间计算。本群私有聊天记录只能通过该本地工具检索，不使用联网搜索。关键词用实际可能出现在消息中的短词，可与成员和时间条件结合。";

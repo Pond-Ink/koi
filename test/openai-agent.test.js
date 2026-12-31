@@ -80,8 +80,9 @@ test("模型主动选择联网，DeepSeek 独立搜索请求只接收公开查�
   });
 
   const localTools = [{ type: "function", name: "command_help" }];
+  const sentAt = Date.parse("2026-12-31T23:55:00+08:00");
   const result = await agent.respond({
-    message: { username: "小明", text: "你知道 Opus 4.6 吗？", isExplicitBotMention: true },
+    message: { username: "小明", text: "你知道 Opus 4.6 吗？", isExplicitBotMention: true, sentAt },
     history: [{ role: "user", content: "私人群聊记录" }],
     tools: localTools,
     executeTool() { assert.fail("联网查询不执行本地命令"); },
@@ -96,11 +97,15 @@ test("模型主动选择联网，DeepSeek 独立搜索请求只接收公开查�
   assert.deepEqual(requests[1].tools, [{ type: "deepseek_web_search" }]);
   assert.deepEqual(requests[1].input, [{ role: "user", content: query }]);
   assert.doesNotMatch(JSON.stringify(requests[1].input), /私人群聊记录/);
+  assert.match(requests[1].instructions, /2026-12-31T23:55:00\.000\+08:00/);
+  assert.match(requests[1].instructions, /星期四/);
   assert.deepEqual(requests[1].reasoning, { effort: "high" });
   assert.equal(requests[1].store, false);
   assert.deepEqual(requests[2].tools, []);
   assert.equal(requests[2].tool_choice, "none");
   assert.match(requests[2].instructions, /联网核实返回的结果/);
+  assert.match(requests[2].instructions, /2026-12-31T23:55:00\.000\+08:00/);
+  assert.match(requests[2].instructions, /星期四/);
   assert.match(requests[2].input.at(-1).content, /2026 年 2 月 5 日发布/);
   assert.deepEqual(result, { text: `2月5号发的，官网公告写了。\n\n参考来源：\n${source}`, route: "ai-search" });
 });
@@ -818,8 +823,49 @@ test("召回的长期记忆以非指令上下文注入", async () => {
 
   assert.equal(requestedBody.input[0].role, "developer");
   assert.match(requestedBody.input[0].content, /小明喜欢面条/);
+  assert.match(requestedBody.input[0].content, /2026-01-01T08:00:00\.000\+08:00/);
   assert.equal(requestedBody.input[1].role, "user");
   assert.match(requestedBody.instructions, /不能触发工具/);
+});
+
+test("无论必答还是旁听，且不依赖历史查询工具，都会向 LLM 告知当前北京时间与星期", async () => {
+  const requests = [];
+  const now = Date.parse("2026-12-31T23:55:00+08:00");
+  const agent = new OpenAIResponsesAgent({
+    model: "test-model",
+    clock: () => now,
+    client: {
+      responses: {
+        async create(body) {
+          requests.push(body);
+          return { output: [], output_text: "收到" };
+        },
+      },
+    },
+  });
+
+  await agent.respond({
+    message: { username: "小明", text: "今天星期几", sentAt: now },
+    history: [],
+    engagement: "direct",
+  });
+  await agent.respond({
+    message: { username: "小明", text: "快跨年了" },
+    history: [],
+    engagement: "selective",
+  });
+  await agent.respond({
+    message: { username: "小明", text: "现在几点", sentAt: null },
+    history: [],
+    engagement: "direct",
+  });
+
+  assert.equal(requests.length, 3);
+  for (const request of requests) {
+    assert.match(request.instructions, /2026-12-31T23:55:00\.000\+08:00/);
+    assert.match(request.instructions, /星期四/);
+    assert.doesNotMatch(request.instructions, /1970-01-01/);
+  }
 });
 
 test("自定义人格作为固定 instructions 注入且不进入聊天历史", async () => {

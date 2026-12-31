@@ -3,6 +3,7 @@ import { formatLongTermMemoriesForAi, formatMessageInput } from "./message-conte
 import { buildAgentInstructions } from "../persona/prompt-builder.js";
 import { CHAT_HISTORY_TOOL, HISTORY_ANSWER_INSTRUCTIONS, HISTORY_ROUTING, formatHistoryRecords, groupTimeContext } from "./chat-history-tool.js";
 import { FORWARDED_MESSAGE_TOOL, FORWARDED_MESSAGE_ROUTING, FORWARDED_ANSWER_INSTRUCTIONS, FORWARDED_PAGE_INSTRUCTIONS, formatForwardedInput, formatForwardedRecords } from "./forwarded-message-tool.js";
+import { validTimestamp } from "../infra/time.js";
 
 const DEFAULT_PERSONA = Object.freeze({
   version: 1,
@@ -131,12 +132,14 @@ export class OpenAIResponsesAgent {
     reasoningEffort = null,
     webSearch = null,
     persona = DEFAULT_PERSONA,
+    clock = Date.now,
     client,
     chatCompletionsClient,
   }) {
     this.model = model;
     this.reasoningEffort = reasoningEffort;
     this.webSearch = webSearch;
+    this.clock = clock;
     this.chatCompletionsClient = chatCompletionsClient;
     this.instructions = buildAgentInstructions(persona);
     this.client = client || new OpenAI({
@@ -166,7 +169,7 @@ export class OpenAIResponsesAgent {
     }
   }
 
-  async searchWeb(args, { input = null, instructions = null } = {}) {
+  async searchWeb(args, { input = null, instructions = null, sentAt = null } = {}) {
     if (this.webSearch !== "deepseek" || typeof args?.query !== "string"
       || !args.query.trim() || args.query.length > 500 || Object.keys(args).length !== 1) {
       throw new OpenAIResponsesError("无效或未启用的联网搜索请求");
@@ -174,7 +177,7 @@ export class OpenAIResponsesAgent {
     let verified;
     try {
       const response = await this.request({
-        instructions: WEB_SEARCH_INSTRUCTIONS,
+        instructions: [WEB_SEARCH_INSTRUCTIONS, groupTimeContext(validTimestamp(sentAt, this.clock))].join("\n\n"),
         input: [{ role: "user", content: args.query.trim() }],
         tools: [{ type: "deepseek_web_search" }],
         tool_choice: "auto",
@@ -214,7 +217,7 @@ export class OpenAIResponsesAgent {
     return { text: appendMissingSources(answer || verified.text, verified.sources), route: "ai-search" };
   }
 
-  async answerFromHistory({ args, searchHistory, readForwarded, input, instructions }) {
+  async answerFromHistory({ args, searchHistory, readForwarded, input, instructions, sentAt = null }) {
     let result;
     try {
       result = await searchHistory(args);
@@ -244,7 +247,7 @@ export class OpenAIResponsesAgent {
       ));
       if (expandCall) {
         return this.answerFromForwarded({
-          args: parseToolArguments(expandCall), readForwarded, input: followInput, instructions, searchEnabled: false,
+          args: parseToolArguments(expandCall), readForwarded, input: followInput, instructions, searchEnabled: false, sentAt,
         });
       }
       if (response.status !== "failed") text = extractOutputText(response);
@@ -259,7 +262,7 @@ export class OpenAIResponsesAgent {
     };
   }
 
-  async answerFromForwarded({ args, readForwarded, input, instructions, searchEnabled }) {
+  async answerFromForwarded({ args, readForwarded, input, instructions, searchEnabled, sentAt = null }) {
     const followInput = [...input];
     const pages = [];
     const entries = [];
@@ -324,7 +327,7 @@ export class OpenAIResponsesAgent {
       ));
       if (!call) break;
       if (call.name === WEB_SEARCH_TOOL.name) {
-        const search = await this.searchWeb(parseToolArguments(call), { input: followInput, instructions });
+        const search = await this.searchWeb(parseToolArguments(call), { input: followInput, instructions, sentAt });
         text = search.text;
         route = search.route;
         break;
@@ -369,10 +372,11 @@ export class OpenAIResponsesAgent {
     const searchEnabled = this.webSearch === "deepseek" && engagement === "direct";
     const historyEnabled = typeof searchHistory === "function" && engagement === "direct";
     const forwardEnabled = typeof readForwarded === "function" && engagement === "direct";
+    const sentAt = validTimestamp(message?.sentAt, this.clock);
     const instructions = [
       this.instructions,
       `<engagement>\n${engagementInstructions(engagement)}\n</engagement>`,
-      ...(historyEnabled ? [groupTimeContext(message.sentAt)] : []),
+      groupTimeContext(sentAt),
     ].join("\n\n");
     const mcpTools = engagement === "direct" && mcp ? mcp.definitions() : [];
     const response = await this.request({
@@ -408,15 +412,15 @@ export class OpenAIResponsesAgent {
       }
       if (toolCall.name === WEB_SEARCH_TOOL.name) {
         if (!searchEnabled) throw new OpenAIResponsesError("当前消息未启用联网搜索");
-        return this.searchWeb(args, { input, instructions });
+        return this.searchWeb(args, { input, instructions, sentAt });
       }
       if (toolCall.name === CHAT_HISTORY_TOOL.name) {
         if (!historyEnabled) throw new OpenAIResponsesError("当前消息未启用历史记录查询");
-        return this.answerFromHistory({ args, searchHistory, readForwarded: forwardEnabled ? readForwarded : undefined, input, instructions });
+        return this.answerFromHistory({ args, searchHistory, readForwarded: forwardEnabled ? readForwarded : undefined, input, instructions, sentAt });
       }
       if (toolCall.name === FORWARDED_MESSAGE_TOOL.name) {
         if (!forwardEnabled) throw new OpenAIResponsesError("当前消息未启用合并转发查询");
-        return this.answerFromForwarded({ args, readForwarded, input, instructions, searchEnabled });
+        return this.answerFromForwarded({ args, readForwarded, input, instructions, searchEnabled, sentAt });
       }
       const result = await executeTool(toolCall.name, args);
       return { ...result, route: "ai-tool" };

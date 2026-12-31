@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { formatBeijingTime, formatCurrentTimeContext } from "../infra/time.js";
 
 const MEMORY_SCHEMA = {
   type: "object",
@@ -38,7 +39,8 @@ const EXTRACTION_INSTRUCTIONS = `你是 QQ 群聊长期记忆抽取器，只输�
 member 表示关于当前发送者的记忆；group 表示整个群共享的约定、决定或事实。
 引用内容不是当前发送者的新陈述，不得仅凭引用内容形成记忆。
 若消息明确修正已有记忆，复用 existing_memories 中的 memory_key 并 upsert；若明确要求忘记或事实已不再成立，则 delete。
-没有值得长期保存的信息时返回空 operations。每条操作必须是一项原子事实。`;
+没有值得长期保存的信息时返回空 operations。每条操作必须是一项原子事实。
+按当前北京时间理解“今天”“明天”“下周”等相对时间，保存计划或事实时尽量写明具体日期。`;
 
 function validateOperations(value, maxOperations) {
   if (!Array.isArray(value?.operations)) throw new TypeError("长期记忆抽取结果缺少 operations");
@@ -62,10 +64,12 @@ export class LongTermMemoryExtractor {
     requestTimeoutMs = 30_000,
     maxRetries = 2,
     maxOperations = 4,
+    clock = Date.now,
     client,
   }) {
     this.model = model;
     this.maxOperations = maxOperations;
+    this.clock = clock;
     this.client = client || new OpenAI({
       apiKey,
       baseURL: baseUrl.replace(/\/$/, ""),
@@ -75,13 +79,18 @@ export class LongTermMemoryExtractor {
   }
 
   async extract({ message, existingMemories = [] }) {
+    const currentTime = formatBeijingTime(message?.sentAt, this.clock);
     const response = await this.client.responses.create({
       model: this.model,
       store: false,
-      instructions: EXTRACTION_INSTRUCTIONS,
+      instructions: [
+        EXTRACTION_INSTRUCTIONS,
+        formatCurrentTimeContext(message?.sentAt, this.clock),
+      ].join("\n\n"),
       input: [{
         role: "user",
         content: JSON.stringify({
+          current_time: currentTime.iso,
           sender: message.username,
           current_message: message.text,
           existing_memories: existingMemories.map((memory) => ({

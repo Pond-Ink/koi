@@ -27,10 +27,12 @@ test("长期记忆抽取使用严格结构化输出且只提交当前正文", as
     },
   });
 
+  const sentAt = Date.parse("2026-12-31T23:55:00+08:00");
   const operations = await extractor.extract({
     message: {
       username: "小明",
       text: "我九月要参加考试",
+      sentAt,
       replyTo: { text: "引用中的内容不应进入抽取请求" },
     },
     existingMemories: [],
@@ -39,9 +41,38 @@ test("长期记忆抽取使用严格结构化输出且只提交当前正文", as
   assert.equal(requestedBody.store, false);
   assert.equal(requestedBody.text.format.type, "json_schema");
   assert.equal(requestedBody.text.format.strict, true);
+  assert.match(requestedBody.instructions, /2026-12-31T23:55:00\.000\+08:00/);
+  assert.match(requestedBody.instructions, /星期四/);
+  assert.match(requestedBody.input[0].content, /"current_time":"2026-12-31T23:55:00\.000\+08:00"/);
   assert.match(requestedBody.input[0].content, /我九月要参加考试/);
   assert.doesNotMatch(requestedBody.input[0].content, /引用中的内容/);
   assert.equal(operations[0].memory_key, "exam_plan");
+});
+
+test("长期记忆抽取在缺少有效 sentAt 时回退到 clock 当前北京时间", async () => {
+  const requests = [];
+  const extractor = new LongTermMemoryExtractor({
+    model: "test-model",
+    clock: () => Date.parse("2026-12-31T23:55:00+08:00"),
+    client: {
+      responses: {
+        async create(body) {
+          requests.push(body);
+          return { output_text: JSON.stringify({ operations: [] }) };
+        },
+      },
+    },
+  });
+
+  await extractor.extract({ message: { username: "小明", text: "明天开会" } });
+  await extractor.extract({ message: { username: "小明", text: "后天开会", sentAt: null } });
+
+  for (const request of requests) {
+    assert.match(request.instructions, /2026-12-31T23:55:00\.000\+08:00/);
+    assert.match(request.instructions, /星期四/);
+    assert.match(request.input[0].content, /"current_time":"2026-12-31T23:55:00\.000\+08:00"/);
+    assert.doesNotMatch(request.instructions, /1970-01-01/);
+  }
 });
 
 test("长期记忆服务批量生成向量并执行 upsert/delete", async () => {
