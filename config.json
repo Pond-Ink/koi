@@ -25,5 +25,12 @@
     "commandPrefix": "/",
     "dedupTtlMs": 600000,
     "maxReplyChars": 1500
+  },
+  "scheduler": {
+    "enabled": true,
+    "pollIntervalMs": 15000,
+    "maxActiveTasksPerGroup": 20,
+    "minCronIntervalMs": 300000,
+    "maxOverdueMs": 3600000
   }
 }

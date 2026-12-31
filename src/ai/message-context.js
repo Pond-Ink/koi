@@ -54,6 +54,9 @@ export function formatMessageForLog(message) {
 }
 
 export function formatMessageForAi(message) {
+  if (message.type === "SCHEDULED_TASK") {
+    return `以下是到点自动触发的本群定时任务（任务 #${message.scheduledTaskId ?? ""}，创建人：${message.username || "群成员"}），请直接执行要求并生成要发送到群里的内容：\n${message.text}`;
+  }
   const currentMessage = replaceMentionMarkup(currentMessageText(message), message);
   const hasMentionContext = message.isExplicitBotMention || message.mentionsAll || message.mentions?.length;
   const imageCount = message.imageUrls?.length;

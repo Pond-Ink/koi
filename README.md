@@ -210,8 +210,24 @@ Token 使用转发网关签发的 Bearer token，并设置 `CHAT_COMPLETIONS_PRO
 - `/ai off`：让当前群进入 AI 回避状态，也支持自然语言表达同一意图。
 - `/ai on`：显式恢复当前群的 AI 处理。
 - `/ai status`：查询当前群的 AI 状态。
+- `/schedule <list|once|cron|pause|resume|delete> ...`（别名 `/定时`、`/remind`）：管理本群定时提醒和周期性 AI 任务，也支持自然语言触发。
 
-`/ping` 不向 AI 暴露，只有明确发送 `/ping` 才会执行。`/ai` 只向 AI 暴露“关闭”选项；`/ai on` 和 `/ai status` 仍只允许明确的斜杠命令。`/help` 也允许自然语言选择。
+`/ping` 不向 AI 暴露，只有明确发送 `/ping` 才会执行。`/ai` 只向 AI 暴露“关闭”选项；`/ai on` 和 `/ai status` 仍只允许明确的斜杠命令。`/help` 和 `/schedule` 允许自然语言选择。
+
+### 定时任务
+
+定时任务按 `group_openid` 隔离并持久化在 SQLite 的 `scheduled_tasks` 表中，所有时间与 5 段 `cron` 表达式均按**北京时间（`UTC+8` / `+08:00`）**解析与展示。
+
+- **创建一次性任务**：`/schedule once [--ai] <时间> <内容>`
+  - 时间支持相对时长（`10m`、`1h30m`、`2d`）、当天/次日时刻（`09:30`）、北京时间（`2026-12-31 20:00`）或带时区的 ISO 时间（`2026-12-31T20:00:00+08:00`）。
+- **创建周期性任务**：`/schedule cron [--ai] "<5段cron>" <内容>`（不带引号时也支持直接写 5 个空格分隔的字段；不支持 `?` 通配符，请使用 `*`）。
+- **查询与控制**：`/schedule list`、`/schedule pause <ID>`、`/schedule resume <ID>`、`/schedule delete <ID>`。
+- **自然语言**：例如“10 分钟后提醒大家交周报”“每个工作日早上 9 点半提醒喝水”“每天早上 8 点半搜一下 AI 新闻发群里”“看看有哪些定时任务”“删除任务 1”。
+- **两种模式**：
+  - `reminder`（默认）：到点直接主动发送固定文案，不调用 AI。群聊处于 `/ai off` 回避状态时仍会发出提醒，但不写入短期记忆和完整聊天存档。
+  - `ai`（加 `--ai` 或自然语言要求 AI 执行）：到点以定时任务模式调用模型（提供当前北京时间、群历史、长期记忆召回，并按配置开放联网搜索、聊天记录查询、合并转发读取和 MCP 工具；不开放命令工具以防递归创建任务或关闭 AI）。群聊处于 `/ai off` 回避状态时跳过执行并记录原因。
+- **运行约束与配置**：可在 `config.json` 的 `scheduler` 字段调整 `enabled`、`pollIntervalMs`、`maxActiveTasksPerGroup`（默认 20）、`minCronIntervalMs`（默认 5 分钟）与 `maxOverdueMs`（默认 1 小时补发窗口）；也可用环境变量 `SCHEDULER_ENABLED` 和 `SCHEDULER_POLL_INTERVAL_MS` 覆盖。
+- **QQ 主动消息权限**：定时任务通过 `POST /v2/groups/{group_openid}/messages`（不带 `msg_id` / `msg_seq`）发送群主动消息，需要目标群已开启机器人主动消息权限（`bot_state.allow_proactive_msg`）；若返回 `40034105` 等错误，机器人会记录日志与任务 `last_error` 并安全推进调度，不会崩溃或死循环重试。
 
 ## 新增命令
 

@@ -359,6 +359,21 @@ export class SqliteChatArchive {
     );
   }
 
+  recordProactive({ groupOpenid, triggerKey, content, msgSeq = 1, response = null }) {
+    this.insert.run(
+      groupOpenid,
+      `scheduled:${triggerKey}:${msgSeq}`,
+      "assistant",
+      response?.id ? String(response.id) : null,
+      null,
+      this.botName,
+      content,
+      this.clock(),
+      null,
+      "[]",
+    );
+  }
+
   search(groupOpenid, options = {}, { excludeMessageId = null, currentMemberOpenid = null } = {}) {
     const keyword = optionalText(options.keyword, "keyword");
     const member = optionalText(options.member, "member");

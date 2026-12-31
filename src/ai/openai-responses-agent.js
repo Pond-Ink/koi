@@ -52,6 +52,9 @@ function engagementInstructions(engagement) {
   if (engagement === "selective") {
     return `你正在旁听群聊。只有在对话内容明显面向机器人、明显希望机器人回复，或明显在与机器人互动时才回复。判断时重点参考 current_message、explicitly_mentions_current_bot、mentioned_users 与 replied_message.is_current_bot；不要因为机器人名字被第三方讨论、泛泛提及 AI、或你认为能补充观点就插话。群友在机器人发言后互相起哄、大笑或简短附和（如「笑嘻了」「哈哈」「+1」「和一位」「绷不住了」等），除非明确在追问机器人，否则不要插嘴。即使决定回复，也像群友顺嘴接一句那样简短自然。若无法明确确认应回复，必须只输出 ${SELECTIVE_SILENCE}，不得附加任何字符，也不得调用工具。`;
   }
+  if (engagement === "scheduled") {
+    return "这是本群预设且已到点触发的定时任务。请直接按任务要求执行，并生成一条自然、简短、符合你人格的 QQ 群聊消息直接发出。如有需要，可以调用联网搜索、本地聊天记录查询、合并转发读取或 MCP 工具来完成任务；不要尝试创建、修改或删除定时任务，也不要输出静默标记。";
+  }
   throw new TypeError(`不支持的群聊参与模式：${engagement}`);
 }
 
@@ -369,16 +372,17 @@ export class OpenAIResponsesAgent {
       ...(recalledMemory ? [{ role: "developer", content: recalledMemory }] : []),
       { role: "user", content: formatMessageInput(message) },
     ];
-    const searchEnabled = this.webSearch === "deepseek" && engagement === "direct";
-    const historyEnabled = typeof searchHistory === "function" && engagement === "direct";
-    const forwardEnabled = typeof readForwarded === "function" && engagement === "direct";
+    const activeEngagement = engagement === "direct" || engagement === "scheduled";
+    const searchEnabled = this.webSearch === "deepseek" && activeEngagement;
+    const historyEnabled = typeof searchHistory === "function" && activeEngagement;
+    const forwardEnabled = typeof readForwarded === "function" && activeEngagement;
     const sentAt = validTimestamp(message?.sentAt, this.clock);
     const instructions = [
       this.instructions,
       `<engagement>\n${engagementInstructions(engagement)}\n</engagement>`,
       groupTimeContext(sentAt),
     ].join("\n\n");
-    const mcpTools = engagement === "direct" && mcp ? mcp.definitions() : [];
+    const mcpTools = activeEngagement && mcp ? mcp.definitions() : [];
     const response = await this.request({
       instructions: [
         instructions,
@@ -407,7 +411,7 @@ export class OpenAIResponsesAgent {
       || toolCalls[0];
     if (toolCall) {
       const args = parseToolArguments(toolCall);
-      if (mcp?.has(toolCall.name) && engagement === "direct") {
+      if (mcp?.has(toolCall.name) && activeEngagement) {
         return this.answerFromMcp({ response, toolCall, args, mcp, input, instructions: `${instructions}\n\n${MCP_INSTRUCTIONS}` });
       }
       if (toolCall.name === WEB_SEARCH_TOOL.name) {

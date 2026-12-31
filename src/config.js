@@ -57,6 +57,16 @@ function optionalReasoningEffort(value, name) {
   return value.trim();
 }
 
+function booleanSetting(value, name) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") return true;
+    if (normalized === "false" || normalized === "0") return false;
+  }
+  throw new ConfigurationError(`${name} 必须是 true、false、1 或 0`);
+}
+
 function webSearchProvider(value, model, baseUrl) {
   switch (value ?? "auto") {
     case "auto":
@@ -177,6 +187,28 @@ export function loadConfig({
       commandPrefix: fileConfig.bot.commandPrefix,
       dedupTtlMs: positiveInteger(fileConfig.bot.dedupTtlMs, "bot.dedupTtlMs"),
       maxReplyChars: positiveInteger(fileConfig.bot.maxReplyChars, "bot.maxReplyChars"),
+    }),
+    scheduler: Object.freeze({
+      enabled: booleanSetting(
+        env.SCHEDULER_ENABLED ?? fileConfig.scheduler?.enabled ?? true,
+        "SCHEDULER_ENABLED",
+      ),
+      pollIntervalMs: positiveInteger(
+        env.SCHEDULER_POLL_INTERVAL_MS ?? fileConfig.scheduler?.pollIntervalMs ?? 15_000,
+        "SCHEDULER_POLL_INTERVAL_MS",
+      ),
+      maxActiveTasksPerGroup: positiveInteger(
+        fileConfig.scheduler?.maxActiveTasksPerGroup ?? 20,
+        "scheduler.maxActiveTasksPerGroup",
+      ),
+      minCronIntervalMs: nonNegativeInteger(
+        fileConfig.scheduler?.minCronIntervalMs ?? 300_000,
+        "scheduler.minCronIntervalMs",
+      ),
+      maxOverdueMs: nonNegativeInteger(
+        fileConfig.scheduler?.maxOverdueMs ?? 3_600_000,
+        "scheduler.maxOverdueMs",
+      ),
     }),
     logLevel: env.LOG_LEVEL || "info",
   });

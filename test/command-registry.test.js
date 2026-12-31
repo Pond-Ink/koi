@@ -28,6 +28,18 @@ test("AI 工具与斜杠命令共享同一处理函数并使用严格 schema", a
   assert.ok(aiTool);
   assert.deepEqual(aiTool.parameters.properties.action.enum, ["off"]);
   assert.ok(tools.some((tool) => tool.name === "command_help"));
+  const scheduleTool = tools.find((tool) => tool.name === "command_schedule");
+  assert.ok(scheduleTool);
+  assert.deepEqual(scheduleTool.parameters.properties.action.enum, ["create", "list", "pause", "resume", "delete"]);
+  assert.deepEqual(scheduleTool.parameters.required, [
+    "action",
+    "schedule_type",
+    "mode",
+    "run_at",
+    "cron_expression",
+    "content",
+    "task_id",
+  ]);
   assert.ok(!tools.some((tool) => tool.name === "command_echo"));
   assert.ok(!tools.some((tool) => tool.name === "command_sum"));
   assert.ok(tools.every((tool) => tool.strict === true));
@@ -40,6 +52,9 @@ test("每个命令必须显式配置是否允许自然语言触发", () => {
   assert.equal(registry.resolve("ping").allowNaturalLanguage, false);
   assert.equal(registry.resolve("ai").allowNaturalLanguage, true);
   assert.equal(registry.resolve("help").allowNaturalLanguage, true);
+  assert.equal(registry.resolve("schedule").allowNaturalLanguage, true);
+  assert.equal(registry.resolve("定时")?.name, "schedule");
+  assert.equal(registry.resolve("remind")?.name, "schedule");
 
   assert.throws(
     () => new CommandRegistry().register({ name: "unsafe" }),

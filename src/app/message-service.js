@@ -63,7 +63,9 @@ export class MessageService {
     mcpServers = {},
     botIdentityResolver,
     aiControl,
+    scheduler = null,
     maxReplyChars = 1500,
+    clock = Date.now,
     logger,
   }) {
     this.qqApi = qqApi;
@@ -76,7 +78,9 @@ export class MessageService {
     this.mcpServers = mcpServers;
     this.botIdentityResolver = botIdentityResolver;
     this.aiControl = aiControl;
+    this.scheduler = scheduler;
     this.maxReplyChars = maxReplyChars;
+    this.clock = clock;
     this.logger = logger;
     this.groupQueues = new Map();
   }
@@ -136,16 +140,20 @@ export class MessageService {
     }
   }
 
-  enqueue(message) {
-    const previous = this.groupQueues.get(message.groupOpenid) || Promise.resolve();
-    const current = previous.catch(() => {}).then(() => this.processMessage(message));
+  enqueueGroupTask(groupOpenid, taskFn) {
+    const previous = this.groupQueues.get(groupOpenid) || Promise.resolve();
+    const current = previous.catch(() => {}).then(taskFn);
     const tracked = current.finally(() => {
-      if (this.groupQueues.get(message.groupOpenid) === tracked) {
-        this.groupQueues.delete(message.groupOpenid);
+      if (this.groupQueues.get(groupOpenid) === tracked) {
+        this.groupQueues.delete(groupOpenid);
       }
     });
-    this.groupQueues.set(message.groupOpenid, tracked);
+    this.groupQueues.set(groupOpenid, tracked);
     return tracked;
+  }
+
+  enqueue(message) {
+    return this.enqueueGroupTask(message.groupOpenid, () => this.processMessage(message));
   }
 
   async processMessage(message) {
@@ -154,7 +162,11 @@ export class MessageService {
       aiEnabled: aiWasEnabled,
       commandPrefix: this.registry.prefix,
     });
-    const commandContext = { message, aiControl: this.aiControl };
+    const commandContext = {
+      message,
+      aiControl: this.aiControl,
+      scheduler: this.scheduler,
+    };
     const memoryContent = formatMessageForAi(message);
     const logContent = formatMessageForLog(message);
 
@@ -234,12 +246,15 @@ export class MessageService {
     const mcp = route.engagement === "direct" && Object.keys(this.mcpServers).length
       ? await new McpSession({ servers: this.mcpServers, groupOpenid: message.groupOpenid, logger: this.logger }).connect()
       : null;
+    const tools = this.registry.toAiTools().filter((tool) => (
+      this.scheduler || tool.name !== "command_schedule"
+    ));
     try {
       return await this.aiAgent.respond({
         message,
         history: await this.memory.get(message.groupOpenid),
         longTermMemories: await this.recallLongTermMemory(message),
-        tools: this.registry.toAiTools(),
+        tools,
         executeTool: (name, args) => this.registry.executeTool(name, args, commandContext),
         searchHistory: this.chatArchive
           ? (args) => this.chatArchive.search(message.groupOpenid, args, {
@@ -307,5 +322,125 @@ export class MessageService {
       }
     }
     return chunks.length;
+  }
+
+  async sendProactive(groupOpenid, text, { triggerKey, archiveEnabled }) {
+    const chunks = splitText(text, this.maxReplyChars);
+    for (let index = 0; index < chunks.length; index += 1) {
+      const response = await this.qqApi.sendGroupText({
+        groupOpenid,
+        content: chunks[index],
+      });
+      if (archiveEnabled && this.chatArchive) {
+        this.saveArchiveRecord(
+          { msgId: `scheduled:${triggerKey}` },
+          () => this.chatArchive.recordProactive({
+            groupOpenid,
+            triggerKey,
+            content: chunks[index],
+            msgSeq: index + 1,
+            response,
+          }),
+        );
+      }
+    }
+    return chunks.length;
+  }
+
+  runScheduledTask(task) {
+    return this.enqueueGroupTask(task.groupOpenid, async () => {
+      const now = this.clock();
+      const triggerKey = `${task.id}:${now}`;
+      const aiEnabled = this.aiControl.isEnabled(task.groupOpenid);
+
+      if (task.mode === "reminder") {
+        const sentChunks = await this.sendProactive(task.groupOpenid, task.content, {
+          triggerKey,
+          archiveEnabled: aiEnabled,
+        });
+        if (aiEnabled && this.aiControl.isEnabled(task.groupOpenid)) {
+          await this.memory.addAssistantMessage(task.groupOpenid, task.content);
+        }
+        this.logger.info("定时任务已执行", {
+          taskId: task.id,
+          groupOpenid: task.groupOpenid,
+          mode: task.mode,
+          sentChunks,
+          aiEnabled,
+        });
+        return { skipped: false, sentChunks };
+      }
+
+      if (!aiEnabled) {
+        this.logger.info("群聊处于 AI 回避状态，跳过 AI 定时任务", {
+          taskId: task.id,
+          groupOpenid: task.groupOpenid,
+        });
+        return { skipped: true, reason: "群聊处于 AI 回避状态，已跳过执行" };
+      }
+
+      const syntheticMessage = {
+        type: "SCHEDULED_TASK",
+        msgId: `scheduled-${task.id}-${now}`,
+        scheduledTaskId: task.id,
+        groupOpenid: task.groupOpenid,
+        memberOpenid: task.creatorOpenid || "system",
+        username: task.creatorName || "群成员",
+        text: task.content,
+        rawText: task.content,
+        sentAt: now,
+        isExplicitBotMention: true,
+        mentionsAll: false,
+        mentions: [],
+        attachments: [],
+        imageUrls: [],
+        forwardedMessages: [],
+        replyTo: null,
+      };
+
+      const mcp = Object.keys(this.mcpServers).length
+        ? await new McpSession({ servers: this.mcpServers, groupOpenid: task.groupOpenid, logger: this.logger }).connect()
+        : null;
+      let result;
+      try {
+        result = await this.aiAgent.respond({
+          message: syntheticMessage,
+          history: await this.memory.get(task.groupOpenid),
+          longTermMemories: await this.recallLongTermMemory(syntheticMessage),
+          tools: [],
+          executeTool: async () => {
+            throw new CommandError("定时 AI 任务不允许调用本地命令");
+          },
+          searchHistory: this.chatArchive
+            ? (args) => this.chatArchive.search(task.groupOpenid, args, {
+              currentMemberOpenid: task.creatorOpenid || null,
+            })
+            : undefined,
+          readForwarded: this.chatArchive
+            ? (args) => this.chatArchive.readForwarded(task.groupOpenid, args, [])
+            : undefined,
+          engagement: "scheduled",
+          mcp,
+        });
+      } finally {
+        if (mcp) await mcp.close();
+      }
+
+      const sentChunks = await this.sendProactive(task.groupOpenid, result.text, {
+        triggerKey,
+        archiveEnabled: true,
+      });
+      if (this.aiControl.isEnabled(task.groupOpenid)) {
+        await this.memory.addAssistantMessage(task.groupOpenid, result.text);
+      }
+      this.logger.info("定时任务已执行", {
+        taskId: task.id,
+        groupOpenid: task.groupOpenid,
+        mode: task.mode,
+        route: result.route,
+        sentChunks,
+      });
+      return { skipped: false, sentChunks };
+    });
   }
 }

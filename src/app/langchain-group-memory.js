@@ -39,6 +39,10 @@ export class LangChainGroupMemory {
     await this.addMessages(groupOpenid, [new HumanMessage(content)]);
   }
 
+  async addAssistantMessage(groupOpenid, content) {
+    await this.addMessages(groupOpenid, [new AIMessage(content)]);
+  }
+
   async addTurn(groupOpenid, { user, assistant }) {
     await this.addMessages(groupOpenid, [
       new HumanMessage(user),

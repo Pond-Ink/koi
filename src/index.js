@@ -5,6 +5,7 @@ import { EventDeduplicator } from "./app/event-deduplicator.js";
 import { GroupAiControl } from "./app/group-ai-control.js";
 import { MessageService } from "./app/message-service.js";
 import { LongTermMemoryService } from "./app/long-term-memory-service.js";
+import { ScheduledTaskService } from "./app/scheduled-task-service.js";
 import { createBuiltinCommandRegistry } from "./commands/builtins/index.js";
 import { loadConfig } from "./config.js";
 import { createLogger } from "./infra/logger.js";
@@ -13,6 +14,7 @@ import { OpenAISdkEmbeddings } from "./memory/openai-embeddings.js";
 import { SqliteDatabase } from "./memory/sqlite-database.js";
 import { SqliteChatArchive } from "./memory/sqlite-chat-archive.js";
 import { SqliteLongTermMemoryStore } from "./memory/sqlite-long-term-memory-store.js";
+import { SqliteScheduledTaskStore } from "./memory/sqlite-scheduled-task-store.js";
 import { loadMcpConfig } from "./mcp/mcp-client.js";
 import { loadPersona } from "./persona/persona-loader.js";
 import { AccessTokenManager } from "./qq/access-token-manager.js";
@@ -64,6 +66,12 @@ const longTermMemory = new LongTermMemoryService({
   candidateLimit: config.memory.candidateLimit,
   minimumSimilarity: config.memory.minimumSimilarity,
 });
+const scheduledTaskStore = new SqliteScheduledTaskStore({ database });
+const scheduler = new ScheduledTaskService({
+  store: scheduledTaskStore,
+  ...config.scheduler,
+  logger,
+});
 const messageService = new MessageService({
   qqApi,
   registry,
@@ -78,9 +86,11 @@ const messageService = new MessageService({
   mcpServers,
   botIdentityResolver: new GroupBotIdentityResolver({ qqApi }),
   aiControl: new GroupAiControl({ database }),
+  scheduler: config.scheduler.enabled ? scheduler : null,
   maxReplyChars: config.bot.maxReplyChars,
   logger,
 });
+scheduler.setTriggerHandler((task) => messageService.runScheduledTask(task));
 
 const gateway = new QqGatewayClient({
   apiClient: qqApi,
@@ -92,14 +102,26 @@ const gateway = new QqGatewayClient({
   reconnectMaxDelayMs: config.qq.reconnectMaxDelayMs,
 });
 
+let cleanupPromise = null;
+function cleanup() {
+  if (!cleanupPromise) {
+    cleanupPromise = (async () => {
+      scheduler.stop();
+      await scheduler.waitForIdle();
+      await messageService.waitForIdle();
+      database.close();
+    })();
+  }
+  return cleanupPromise;
+}
+
 let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info("收到退出信号", { signal });
   gateway.stop();
-  await messageService.waitForIdle();
-  database.close();
+  await cleanup();
 }
 
 process.once("SIGINT", () => void shutdown("SIGINT"));
@@ -112,5 +134,12 @@ logger.info("启动 QQ 群聊机器人", {
   chatCompletionsModel: config.ai.chatCompletions?.model ?? null,
   persona: persona.name,
   memoryDatabase: database.filename,
+  schedulerEnabled: config.scheduler.enabled,
 });
-await gateway.start();
+try {
+  // Start before gateway.start(), which loops until shutdown.
+  if (config.scheduler.enabled) scheduler.start();
+  await gateway.start();
+} finally {
+  await cleanup();
+}

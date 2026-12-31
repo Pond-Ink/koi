@@ -116,3 +116,31 @@ test("DeepSeek Flash 自动启用联网搜索，其他服务商保持原行为�
   assert.equal(loadConfig({ env: baseEnv({ OPENAI_WEB_SEARCH: "deepseek" }) }).ai.webSearch, "deepseek");
   assert.throws(() => loadConfig({ env: baseEnv({ OPENAI_WEB_SEARCH: "invalid" }) }), /OPENAI_WEB_SEARCH/);
 });
+
+test("定时任务配置支持默认值、环境变量覆盖与校验", () => {
+  const defaults = loadConfig({ env: baseEnv() }).scheduler;
+  assert.deepEqual(defaults, {
+    enabled: true,
+    pollIntervalMs: 15_000,
+    maxActiveTasksPerGroup: 20,
+    minCronIntervalMs: 300_000,
+    maxOverdueMs: 3_600_000,
+  });
+
+  const overridden = loadConfig({
+    env: baseEnv({ SCHEDULER_ENABLED: "false", SCHEDULER_POLL_INTERVAL_MS: "5000" }),
+  }).scheduler;
+  assert.equal(overridden.enabled, false);
+  assert.equal(overridden.pollIntervalMs, 5_000);
+  assert.equal(loadConfig({ env: baseEnv({ SCHEDULER_ENABLED: "1" }) }).scheduler.enabled, true);
+  assert.equal(loadConfig({ env: baseEnv({ SCHEDULER_ENABLED: "0" }) }).scheduler.enabled, false);
+
+  assert.throws(
+    () => loadConfig({ env: baseEnv({ SCHEDULER_ENABLED: "yes" }) }),
+    /SCHEDULER_ENABLED/,
+  );
+  assert.throws(
+    () => loadConfig({ env: baseEnv({ SCHEDULER_POLL_INTERVAL_MS: "0" }) }),
+    /SCHEDULER_POLL_INTERVAL_MS/,
+  );
+});
